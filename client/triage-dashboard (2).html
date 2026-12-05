@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Self-Healing CI/CD Triage Agent</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0a0a0b;
+    --surface: #131315;
+    --surface-2: #1a1a1d;
+    --line: #27272b;
+    --text: #ecebe7;
+    --muted: #8d8b86;
+    --accent: #d8c7a3;
+    --accent-ink: #14120f;
+    --accent-soft: #221f19;
+    --amber: #dfae60;
+    --amber-soft: #2a2216;
+    --green: #5cc690;
+    --green-soft: #14281f;
+    --red: #ef857d;
+    --red-soft: #2e1a19;
+    --grey-soft: #1e1e21;
+    --code-bg: #060607;
+    --code-text: #d9d7d1;
+    --code-line: #55534f;
+    --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: var(--sans); font-size: 15px; line-height: 1.55;
+    display: flex; flex-direction: column;
+  }
+  svg.i { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Header */
+  header.top {
+    display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap;
+    padding: 20px 32px; background: var(--surface); border-bottom: 1px solid var(--line);
+  }
+  header.top h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: -0.01em; }
+  header.top p { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+  .controls { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+  .counts { display: flex; gap: 16px; color: var(--muted); font-size: 13px; }
+  .counts b { color: var(--text); font-weight: 600; }
+  .live { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
+  .dot.off { background: var(--red); }
+  .dot.pulse { animation: pulse 2s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+  @media (prefers-reduced-motion: reduce) { .dot.pulse, .spin { animation: none !important; } }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+    padding: 8px 14px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--surface); cursor: pointer; font-weight: 500; font-size: 14px;
+  }
+  .btn:hover:not(:disabled) { background: var(--surface-2); }
+  .btn:disabled { opacity: .55; cursor: not-allowed; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.08); }
+  .btn.success { background: var(--green); border-color: var(--green); color: #fff; }
+  .btn.small { padding: 5px 10px; font-size: 13px; }
+  .spin { animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* Layout */
+  .shell { flex: 1; min-height: 0; display: grid; grid-template-columns: 340px 1fr; }
+  aside.list { border-right: 1px solid var(--line); background: var(--surface); overflow-y: auto; padding: 20px 16px; }
+  aside.list h2 { margin: 0 8px 12px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  main.detail { overflow-y: auto; padding: 32px 40px 64px; }
+  @media (max-width: 860px) {
+    .shell { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    aside.list { border-right: 0; border-bottom: 1px solid var(--line); max-height: 260px; }
+    main.detail { padding: 24px 20px 48px; }
+    header.top { padding: 16px 20px; }
+  }
+
+  /* Run list */
+  .run {
+    display: block; width: 100%; text-align: left; background: transparent; cursor: pointer;
+    border: 1px solid transparent; border-radius: 10px; padding: 12px 12px 12px 14px; margin-bottom: 4px;
+    border-left: 3px solid transparent;
+  }
+  .run:hover { background: var(--surface-2); }
+  .run.sel { background: var(--accent-soft); border-color: var(--line); border-left-color: var(--accent); }
+  .run .name { font-weight: 600; font-size: 14px; overflow-wrap: anywhere; }
+  .run .meta { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; margin: 2px 0 8px; font-family: var(--mono); }
+  .run .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .run .att { color: var(--muted); font-size: 13px; }
+
+  .badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .b-RUNNING { background: var(--accent-soft); color: var(--accent); }
+  .b-RUNNING::before { animation: pulse 1.4s ease-in-out infinite; }
+  .b-AWAITING_APPROVAL { background: var(--amber-soft); color: var(--amber); }
+  .b-APPROVED { background: var(--green-soft); color: var(--green); }
+  .b-REJECTED { background: var(--grey-soft); color: var(--muted); }
+  .b-FAILED { background: var(--red-soft); color: var(--red); }
+
+  /* Empty / banners */
+  .empty { text-align: center; color: var(--muted); padding: 56px 16px; }
+  .empty p { margin: 0 0 6px; }
+  .empty small { display: block; }
+  .banner { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 12px 16px; margin: 0 0 24px; border-radius: 10px; background: var(--red-soft); color: var(--red); font-size: 14px; }
+  .banner .btn { color: var(--text); }
+  .banner-top { margin: 16px 32px 0; }
+
+  /* Detail */
+  .max { max-width: 960px; margin: 0 auto; }
+  .d-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; flex-wrap: wrap; margin-bottom: 24px; }
+  .d-head h2 { margin: 0 0 6px; font-size: 22px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+  .facts { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 13px; font-family: var(--mono); }
+  .facts span { display: inline-flex; align-items: center; gap: 6px; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+  /* Verdict strip: the three things reviewers look for */
+  .verdict { display: grid; grid-template-columns: 220px 1fr; gap: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; margin-bottom: 32px; }
+  .verdict .v-test { padding: 20px 22px; display: flex; flex-direction: column; justify-content: center; gap: 4px; border-right: 1px solid var(--line); }
+  .verdict .v-test .big { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 600; }
+  .verdict .v-test .big svg { width: 22px; height: 22px; stroke-width: 2.5; }
+  .verdict .v-test small { color: var(--muted); font-size: 13px; }
+  .v-pass { color: var(--green); } .v-fail { color: var(--red); } .v-run { color: var(--accent); } .v-none { color: var(--muted); }
+  .verdict .v-cause { padding: 20px 24px; }
+  .verdict h3, .sec h3 { margin: 0 0 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .verdict p { margin: 0; max-width: 70ch; }
+  .verdict .file { margin-top: 12px; font-family: var(--mono); font-size: 13px; color: var(--text); display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+  @media (max-width: 700px) { .verdict { grid-template-columns: 1fr; } .verdict .v-test { border-right: 0; border-bottom: 1px solid var(--line); } }
+
+  .sec { margin-bottom: 36px; }
+  .sec-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+  .sec-head h3 { margin: 0; font-size: 15px; font-weight: 600; color: var(--text); }
+
+  /* Traces */
+  .traces { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; max-height: 320px; overflow-y: auto; padding: 8px 20px; }
+  .trace { display: grid; grid-template-columns: 14px 1fr; gap: 14px; padding: 10px 0; position: relative; }
+  .trace::before { content: ""; position: absolute; left: 6px; top: 26px; bottom: -10px; width: 1px; background: var(--line); }
+  .trace:last-child::before { display: none; }
+  .trace .pt { width: 13px; height: 13px; border-radius: 50%; background: var(--surface); border: 3px solid var(--muted); margin-top: 5px; }
+  .trace.ok .pt { border-color: var(--green); } .trace.bad .pt { border-color: var(--red); } .trace.info .pt { border-color: var(--accent); }
+  .trace .t-top { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+  .trace .step { font-family: var(--mono); font-size: 13px; font-weight: 500; }
+  .trace .time { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+  .trace .msg { color: var(--muted); font-size: 14px; margin-top: 2px; overflow-wrap: anywhere; white-space: pre-wrap; }
+  .none { color: var(--muted); padding: 16px 0; font-size: 14px; }
+
+  /* Code */
+  .tabs { display: inline-flex; gap: 4px; background: var(--grey-soft); padding: 3px; border-radius: 9px; }
+  .tab { border: 0; background: transparent; padding: 5px 12px; border-radius: 7px; cursor: pointer; font-size: 13px; font-weight: 500; color: var(--muted); }
+  .tab[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  .code { background: var(--code-bg); color: var(--code-text); border-radius: 12px; overflow: auto; max-height: 520px; padding: 16px 0; font-family: var(--mono); font-size: 13px; line-height: 1.65; }
+  .code .ln { display: grid; grid-template-columns: 52px max-content; min-width: 100%; }
+  .code .no { text-align: right; padding-right: 16px; color: var(--code-line); user-select: none; position: sticky; left: 0; background: var(--code-bg); }
+  .code .tx { white-space: pre; padding-right: 20px; }
+  .code.plain { padding: 16px 20px; white-space: pre; }
+  .pr-link { margin-top: 4px; }
+
+  /* Dark premium refinements */
+  html { scroll-behavior: smooth; }
+  header.top { background: linear-gradient(180deg, #151517 0%, var(--surface) 100%); }
+  header.top h1 { font-weight: 500; letter-spacing: 0.01em; }
+  .btn, .run, .tab { transition: background-color .2s ease, border-color .2s ease, color .2s ease, transform .2s ease, filter .2s ease; }
+  .btn.primary:hover:not(:disabled) { transform: translateY(-1px); }
+  .btn.success { color: #08140e; }
+  .run { border-radius: 12px; }
+  .verdict, .traces { border-radius: 14px; }
+  .code { border-radius: 14px; border: 1px solid var(--line); }
+  .max { animation: settle .35s ease both; }
+  @keyframes settle { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .max { animation: none; } html { scroll-behavior: auto; } .btn, .run, .tab { transition: none; } }
+  * { scrollbar-width: thin; scrollbar-color: #34343a transparent; }
+  ::selection { background: var(--accent); color: var(--accent-ink); }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div>
+    <h1>Self-Healing CI/CD Triage Agent</h1>
+    <p>Every fix is tested in an isolated sandbox, and nothing ships until you approve it.</p>
+  </div>
+  <div class="controls">
+    <div class="counts" id="counts"></div>
+    <div class="live" id="live"><span class="dot pulse"></span><span>Auto-refresh every 4s</span></div>
+    <button class="btn" id="refresh"><svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>Refresh</button>
+  </div>
+</header>
+
+<div id="topError"></div>
+
+<div class="shell">
+  <aside class="list" aria-label="Recent CI failures">
+    <h2>Recent CI failures</h2>
+    <div id="list"></div>
+  </aside>
+  <main class="detail" id="detail"></main>
+</div>
+
+<script>
+(() => {
+  // ---------- Config ----------
+  const API = "http://localhost:4000";
+  const POLL_MS = 4000;
+
+  // ---------- Icons (lucide paths, inlined so no packages are needed) ----------
+  const ico = (p) => `<svg class="i" viewBox="0 0 24 24">${p}</svg>`;
+  const I = {
+    check: ico('<path d="M20 6 9 17l-5-5"/>'),
+    x: ico('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
+    ext: ico('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
+    copy: ico('<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>'),
+    branch: ico('<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>'),
+    file: ico('<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>'),
+    loader: ico('<path d="M21 12a9 9 0 1 1-6.219-8.56"/>'),
+    alert: ico('<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>'),
+  };
+  const spinner = I.loader.replace('class="i"', 'class="i spin"');
+
+  // ---------- State ----------
+  const S = { runs: [], selectedId: null, busy: null, error: null, offline: false, tab: "patch", copied: false, demo: false };
+
+  // ---------- Helpers ----------
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const LABEL = { RUNNING: "Running", AWAITING_APPROVAL: "Needs approval", APPROVED: "Approved", REJECTED: "Rejected", FAILED: "Failed" };
+  const badge = (s) => `<span class="badge b-${esc(s)}">${esc(LABEL[s] || s)}</span>`;
+  const fmtTime = (t) => { const d = new Date(t); return isNaN(d) ? esc(t) : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }); };
+  const fmtDate = (t) => { const d = new Date(t); return isNaN(d) ? "" : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" }); };
+  const selected = () => S.runs.find((r) => r.id === S.selectedId) || null;
+
+  function sandboxVerdict(r) {
+    const sb = (r.traces || []).filter((t) => t.step === "SANDBOX_PASS" || t.step === "SANDBOX_FAIL");
+    const last = sb[sb.length - 1];
+    if (last && last.step === "SANDBOX_PASS") return { cls: "v-pass", icon: I.check, title: "Sandbox tests passed", sub: `Verified on attempt ${r.attempts} of 3` };
+    if (r.status === "FAILED") return { cls: "v-fail", icon: I.x, title: "Sandbox tests failed", sub: `${r.attempts} of 3 attempts used` };
+    if (r.status === "RUNNING") return { cls: "v-run", icon: spinner, title: "Testing in sandbox", sub: `Attempt ${r.attempts} of 3` };
+    if (last && last.step === "SANDBOX_FAIL") return { cls: "v-fail", icon: I.x, title: "Last sandbox run failed", sub: `${r.attempts} of 3 attempts used` };
+    return { cls: "v-none", icon: I.alert, title: "No sandbox result", sub: "The agent didn’t reach the test step" };
+  }
+  const traceKind = (step) => (["SANDBOX_PASS", "PR_OPENED"].includes(step) ? "ok" : ["SANDBOX_FAIL", "ERROR"].includes(step) ? "bad" : step === "REJECTED" ? "" : "info");
+
+  // ---------- Rendering ----------
+  function renderCounts() {
+    const active = S.runs.filter((r) => r.status === "RUNNING").length;
+    const wait = S.runs.filter((r) => r.status === "AWAITING_APPROVAL").length;
+    $("counts").innerHTML = `<span><b>${active}</b> running</span><span><b>${wait}</b> awaiting approval</span>`;
+  }
+
+  function renderLive() {
+    $("live").innerHTML = S.demo
+      ? `<span class="dot"></span><span>Sample data</span>`
+      : S.offline
+      ? `<span class="dot off"></span><span>Backend unreachable</span>`
+      : `<span class="dot pulse"></span><span>Auto-refresh every 4s</span>`;
+  }
+
+  function renderTopError() {
+    $("topError").innerHTML = S.offline && !S.demo
+      ? `<div class="banner banner-top"><span>Can’t reach the backend at ${esc(API)}. Check that the server is running. We’ll keep retrying every 4 seconds.</span><button class="btn small" id="loadDemo">Preview with sample data</button></div>`
+      : "";
+    const b = $("loadDemo"); if (b) b.onclick = startDemo;
+  }
+
+  function renderList() {
+    const el = $("list");
+    if (!S.runs.length) {
+      el.innerHTML = `<div class="empty"><p>Waiting for a failed GitHub Action webhook...</p><small>New CI failures will appear here automatically.</small></div>`;
+      return;
+    }
+    el.innerHTML = S.runs.map((r) => `
+      <button class="run ${r.id === S.selectedId ? "sel" : ""}" data-id="${r.id}" aria-current="${r.id === S.selectedId}">
+        <div class="name">${esc(r.repo_owner)}/${esc(r.repo_name)}</div>
+        <div class="meta">${I.branch}<span>${esc(r.head_branch)}</span></div>
+        <div class="row">${badge(r.status)}<span class="att">Attempts: ${r.attempts}/3</span></div>
+      </button>`).join("");
+    el.querySelectorAll(".run").forEach((b) => (b.onclick = () => { S.selectedId = Number(b.dataset.id); S.error = null; S.tab = "patch"; render(); }));
+  }
+
+  function codeBlock(text) {
+    const lines = String(text).replace(/\n$/, "").split("\n");
+    return `<div class="code" tabindex="0">${lines.map((l, i) => `<div class="ln"><span class="no">${i + 1}</span><span class="tx">${esc(l) || " "}</span></div>`).join("")}</div>`;
+  }
+
+  function renderDetail() {
+    const el = $("detail");
+    const prevTrace = el.querySelector(".traces");
+    const prevScroll = prevTrace ? prevTrace.scrollTop : null;
+    const wasAtBottom = prevTrace ? prevTrace.scrollHeight - prevTrace.scrollTop - prevTrace.clientHeight < 30 : true;
+
+    const r = selected();
+    if (!r) {
+      el.innerHTML = `<div class="empty max"><p>${S.runs.length ? "Select a run to inspect it." : "No run to inspect yet."}</p></div>`;
+      return;
+    }
+    const v = sandboxVerdict(r);
+    const awaiting = r.status === "AWAITING_APPROVAL";
+    const busy = S.busy === r.id;
+    const traces = r.traces || [];
+
+    const actions = awaiting
+      ? `<div class="actions">
+           <button class="btn primary" id="approve" ${busy ? "disabled" : ""}>${busy ? spinner : I.check}${busy ? "Working…" : "Approve & Open PR"}</button>
+           <button class="btn" id="reject" ${busy ? "disabled" : ""}>${I.x}Reject</button>
+         </div>`
+      : r.fix_pr_url
+      ? `<div class="actions"><a class="btn success" href="${esc(r.fix_pr_url)}" target="_blank" rel="noopener noreferrer">${I.ext}View Opened PR</a></div>`
+      : "";
+
+    const hasOutput = !!r.test_output;
+    const tab = S.tab === "output" && hasOutput ? "output" : "patch";
+
+    el.innerHTML = `<div class="max">
+      ${S.error ? `<div class="banner"><span>${esc(S.error)}</span></div>` : ""}
+      <div class="d-head">
+        <div>
+          <h2>${esc(r.repo_owner)}/${esc(r.repo_name)}</h2>
+          <div class="facts">
+            <span>Run #${r.id}</span>
+            <span>${I.branch}${esc(r.head_branch)}</span>
+            ${r.pr_number != null ? `<span>PR #${r.pr_number}</span>` : ""}
+            <span>${fmtDate(r.created_at)}</span>
+          </div>
+          <div style="margin-top:12px">${badge(r.status)}</div>
+        </div>
+        ${actions}
+      </div>
+
+      <section class="verdict" aria-label="Summary">
+        <div class="v-test ${v.cls}"><div class="big">${v.icon}<span>${esc(v.title)}</span></div><small>${esc(v.sub)}</small></div>
+        <div class="v-cause">
+          <h3>Root cause</h3>
+          <p>${r.root_cause ? esc(r.root_cause) : `<span style="color:var(--muted)">${r.status === "RUNNING" ? "The agent is still diagnosing this failure." : "No root cause was recorded."}</span>`}</p>
+          ${r.target_file ? `<div class="file">${I.file}<span>${esc(r.target_file)}</span></div>` : ""}
+        </div>
+      </section>
+
+      <section class="sec">
+        <div class="sec-head"><h3>Agent execution traces</h3><span style="color:var(--muted);font-size:13px">${traces.length} step${traces.length === 1 ? "" : "s"}</span></div>
+        <div class="traces" tabindex="0">
+          ${traces.length ? traces.map((t) => `
+            <div class="trace ${traceKind(t.step)}"><span class="pt"></span>
+              <div><div class="t-top"><span class="step">[${esc(t.step)}]</span><span class="time">${fmtTime(t.timestamp)}</span></div>
+              <div class="msg">${esc(t.detail)}</div></div>
+            </div>`).join("") : `<div class="none">No steps recorded yet.</div>`}
+        </div>
+      </section>
+
+      <section class="sec">
+        <div class="sec-head">
+          <div class="tabs" role="tablist">
+            <button class="tab" role="tab" data-tab="patch" aria-selected="${tab === "patch"}">Verified patch</button>
+            <button class="tab" role="tab" data-tab="output" aria-selected="${tab === "output"}" ${hasOutput ? "" : "disabled"}>Sandbox test output</button>
+          </div>
+          ${tab === "patch" && r.proposed_content ? `<button class="btn small" id="copy">${I.copy}${S.copied ? "Copied" : "Copy"}</button>` : ""}
+        </div>
+        ${tab === "patch"
+          ? r.proposed_content
+            ? `<div style="color:var(--muted);font-size:13px;margin:-4px 0 10px">Full contents of <span style="font-family:var(--mono);color:var(--text)">${esc(r.target_file || "the patched file")}</span> after the fix.</div>${codeBlock(r.proposed_content)}`
+            : `<div class="none">${r.status === "RUNNING" ? "A patch will appear here once the agent proposes one." : "No patch was produced."}</div>`
+          : `<div class="code plain" tabindex="0">${esc(r.test_output)}</div>`}
+      </section>
+    </div>`;
+
+    // events
+    const a = $("approve"), rj = $("reject"), cp = $("copy");
+    if (a) a.onclick = () => act(r.id, "approve");
+    if (rj) rj.onclick = () => act(r.id, "reject");
+    if (cp) cp.onclick = async () => {
+      try { await navigator.clipboard.writeText(r.proposed_content); S.copied = true; renderDetail(); setTimeout(() => { S.copied = false; renderDetail(); }, 1600); } catch { /* clipboard blocked */ }
+    };
+    el.querySelectorAll(".tab").forEach((b) => (b.onclick = () => { if (b.disabled) return; S.tab = b.dataset.tab; renderDetail(); }));
+
+    // keep the trace scroll position stable across polls; follow new steps if user was at the bottom
+    const nt = el.querySelector(".traces");
+    if (nt && prevScroll !== null) nt.scrollTop = wasAtBottom ? nt.scrollHeight : prevScroll;
+    else if (nt && r.status === "RUNNING") nt.scrollTop = nt.scrollHeight;
+  }
+
+  function render() { renderCounts(); renderLive(); renderTopError(); renderList(); renderDetail(); }
+
+  // ---------- Data ----------
+  let lastSig = "";
+  async function load(manual) {
+    if (S.demo) return;
+    const btn = $("refresh");
+    if (manual) btn.querySelector("svg").classList.add("spin");
+    try {
+      const res = await fetch(`${API}/api/runs`);
+      if (!res.ok) throw new Error(`Server responded ${res.status}`);
+      const runs = await res.json();
+      S.offline = false;
+      const sig = JSON.stringify(runs);
+      const wasOffline = lastSig === "__offline__";
+      if (sig !== lastSig || wasOffline) {
+        lastSig = sig;
+        S.runs = Array.isArray(runs) ? runs : [];
+        if (!S.runs.some((r) => r.id === S.selectedId)) S.selectedId = S.runs.length ? S.runs[0].id : null;
+        render();
+      } else { renderLive(); renderTopError(); }
+    } catch (e) {
+      S.offline = true; lastSig = "__offline__";
+      renderLive(); renderTopError();
+    } finally {
+      if (manual) setTimeout(() => btn.querySelector("svg").classList.remove("spin"), 500);
+    }
+  }
+
+  async function act(id, kind) {
+    if (S.busy) return;
+    S.busy = id; S.error = null; renderDetail();
+    try {
+      let data;
+      if (S.demo) {
+        await new Promise((r) => setTimeout(r, 700));
+        data = kind === "approve" ? { status: "APPROVED", prUrl: "https://github.com/" } : { status: "REJECTED" };
+      } else {
+        const res = await fetch(`${API}/api/runs/${id}/${kind}`, { method: "POST" });
+        if (!res.ok) throw new Error(`The server responded with ${res.status}.`);
+        data = await res.json();
+      }
+      const run = S.runs.find((r) => r.id === id);
+      if (run) {
+        run.status = data.status;
+        if (data.prUrl) run.fix_pr_url = data.prUrl;
+      }
+      S.busy = null; render();
+      if (!S.demo) load();
+    } catch (e) {
+      S.busy = null;
+      S.error = `Couldn’t ${kind === "approve" ? "approve and open the PR" : "reject the patch"}. ${e.message || ""} Try again.`;
+      renderDetail();
+    }
+  }
+
+  // ---------- Sample data (preview only, used when backend is unreachable) ----------
+  function startDemo() {
+    S.demo = true; S.offline = false;
+    const now = Date.now(), ts = (m) => new Date(now - m * 60000).toISOString();
+    S.runs = [
+      { id: 42, repo_owner: "acme", repo_name: "checkout-web", pr_number: 318, head_branch: "feat/cart-totals", status: "AWAITING_APPROVAL",
+        root_cause: "calculateTotal() reads item.qty, but the cart API renamed the field to quantity in the last refactor, so every total evaluates to NaN.",
+        target_file: "src/lib/cart.js", attempts: 2, fix_pr_url: null, created_at: ts(9),
+        proposed_content: "import { roundCurrency } from './money.js';\n\nexport function calculateTotal(items, taxRate = 0) {\n  const subtotal = items.reduce((sum, item) => {\n    return sum + item.price * item.quantity;\n  }, 0);\n  return roundCurrency(subtotal * (1 + taxRate));\n}\n",
+        test_output: "> checkout-web@1.4.0 test\n> jest --ci\n\n PASS  src/lib/cart.test.js\n PASS  src/lib/money.test.js\n\nTest Suites: 2 passed, 2 total\nTests:       14 passed, 14 total\nTime:        2.381 s",
+        traces: [
+          { timestamp: ts(9), step: "FETCH_CONTEXT", detail: "Fetched repository tree and 6 relevant source and test files." },
+          { timestamp: ts(8), step: "DIAGNOSE", detail: "Attempt 1: proposed fix for src/lib/cart.js." },
+          { timestamp: ts(7), step: "SANDBOX_TEST", detail: "Running npm test in network-disabled container." },
+          { timestamp: ts(6), step: "SANDBOX_FAIL", detail: "1 test failed: rounds totals to two decimals." },
+          { timestamp: ts(5), step: "DIAGNOSE", detail: "Attempt 2: wrapped result in roundCurrency()." },
+          { timestamp: ts(4), step: "SANDBOX_TEST", detail: "Running npm test in network-disabled container." },
+          { timestamp: ts(3), step: "SANDBOX_PASS", detail: "All 14 tests passed." } ] },
+      { id: 41, repo_owner: "acme", repo_name: "api-gateway", pr_number: null, head_branch: "main", status: "RUNNING",
+        root_cause: null, target_file: null, proposed_content: null, test_output: null, attempts: 1, fix_pr_url: null, created_at: ts(2),
+        traces: [ { timestamp: ts(2), step: "FETCH_CONTEXT", detail: "Fetching repository tree." }, { timestamp: ts(1), step: "DIAGNOSE", detail: "Analyzing failing test logs." } ] },
+      { id: 40, repo_owner: "acme", repo_name: "docs-site", pr_number: 77, head_branch: "fix/broken-import", status: "APPROVED",
+        root_cause: "The sidebar component imported Nav from a path that was moved to components/layout.",
+        target_file: "src/components/Sidebar.tsx", attempts: 1, fix_pr_url: "https://github.com/", created_at: ts(120),
+        proposed_content: "import { Nav } from './layout/Nav';\n\nexport default function Sidebar() {\n  return <Nav />;\n}\n", test_output: "Tests: 8 passed, 8 total",
+        traces: [ { timestamp: ts(120), step: "FETCH_CONTEXT", detail: "Fetched 3 files." }, { timestamp: ts(119), step: "DIAGNOSE", detail: "Fixed import path." }, { timestamp: ts(118), step: "SANDBOX_PASS", detail: "All 8 tests passed." }, { timestamp: ts(100), step: "PR_OPENED", detail: "Opened PR from branch triage/fix-40." } ] },
+      { id: 39, repo_owner: "acme", repo_name: "billing-service", pr_number: 204, head_branch: "feat/invoices", status: "FAILED",
+        root_cause: "A race condition in the invoice queue makes the retry test flaky; the agent couldn’t produce a stable fix.",
+        target_file: "src/queue/invoice.js", attempts: 3, fix_pr_url: null, created_at: ts(300),
+        proposed_content: null, test_output: "FAIL src/queue/invoice.test.js\n  ● retries failed jobs\n    expect(received).toBe(expected)\n    Expected: 3\n    Received: 2",
+        traces: [ { timestamp: ts(300), step: "FETCH_CONTEXT", detail: "Fetched 5 files." }, { timestamp: ts(298), step: "SANDBOX_FAIL", detail: "Attempt 3: tests still failing." }, { timestamp: ts(297), step: "ERROR", detail: "Exhausted all 3 attempts." } ] },
+    ];
+    S.selectedId = 42; render();
+  }
+
+  // ---------- Boot ----------
+  $("refresh").onclick = () => load(true);
+  render();
+  load();
+  setInterval(() => load(false), POLL_MS);
+})();
+</script>
+</body>
+</html>
